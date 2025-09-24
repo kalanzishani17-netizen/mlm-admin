@@ -1,0 +1,236 @@
+import React, { useState, useEffect } from "react";
+
+export default function App() {
+  const ENTRY_FEE = 11000;
+  const DIRECT_COMMISSION = 3000;
+  const MATCH_BONUS = 2500;
+
+  const [members, setMembers] = useState(() => {
+    const raw = localStorage.getItem("mlm_members");
+    return raw ? JSON.parse(raw) : [];
+  });
+
+  const [form, setForm] = useState({ id: "", name: "", sponsor: "", placement: "Left" });
+
+  useEffect(() => {
+    localStorage.setItem("mlm_members", JSON.stringify(members));
+  }, [members]);
+
+  // Add member
+  const addMember = (e) => {
+    e.preventDefault();
+    if (!form.id || !form.name) return alert("ID and Name required");
+    if (members.find((m) => m.id === form.id)) return alert("Member ID exists");
+    const newMembers = [{ ...form, recruits: 0, pairs: 0, direct: 0, match: 0 }, ...members];
+    setMembers(newMembers);
+    setForm({ id: "", name: "", sponsor: "", placement: "Left" });
+    setTimeout(() => refreshAllMembers(newMembers), 0);
+  };
+
+  const removeMember = (id) => {
+    const filtered = members.filter((m) => m.id !== id);
+    setMembers(filtered);
+    setTimeout(() => refreshAllMembers(filtered), 0);
+  };
+
+  const updateMember = (id, patch) => {
+    const updated = members.map((m) => (m.id === id ? { ...m, ...patch } : m));
+    setMembers(updated);
+    setTimeout(() => refreshAllMembers(updated), 0);
+  };
+
+  // Build tree structure
+  const buildTree = (membersList) => {
+    const map = {};
+    membersList.forEach((m) => (map[m.id] = { ...m, children: { Left: null, Right: null } }));
+    membersList.forEach((m) => {
+      if (m.sponsor && map[m.sponsor]) {
+        map[m.sponsor].children[m.placement] = map[m.id];
+      }
+    });
+    return membersList.filter((m) => !m.sponsor).map((m) => map[m.id]);
+  };
+
+  // Recursive network totals including downline
+  const updateNetworkData = (node) => {
+    if (!node) return { recruits: 0, pairs: 0, direct: 0, match: 0, selfTotal: 0, networkTotal: 0 };
+
+    const left = updateNetworkData(node.children.Left);
+    const right = updateNetworkData(node.children.Right);
+
+    const recruits = (node.children.Left ? 1 : 0) + (node.children.Right ? 1 : 0);
+    const pairs = Math.min(left.recruits + (node.children.Left ? 1 : 0), right.recruits + (node.children.Right ? 1 : 0));
+    const direct = recruits * DIRECT_COMMISSION;
+    const match = pairs * MATCH_BONUS;
+    const selfTotal = direct + match;
+    const networkTotal = selfTotal + left.networkTotal + right.networkTotal;
+
+    return { recruits, pairs, direct, match, selfTotal, networkTotal };
+  };
+
+  // Refresh all members automatically
+  const refreshAllMembers = (currentMembers = members) => {
+    const map = {};
+    currentMembers.forEach((m) => (map[m.id] = { ...m, children: { Left: null, Right: null } }));
+    currentMembers.forEach((m) => {
+      if (m.sponsor && map[m.sponsor]) {
+        map[m.sponsor].children[m.placement] = map[m.id];
+      }
+    });
+
+    const updated = currentMembers.map((m) => {
+      const node = map[m.id];
+      const { recruits, pairs, direct, match } = updateNetworkData(node);
+      return { ...m, recruits, pairs, direct, match };
+    });
+
+    setMembers(updated);
+  };
+
+  // Clipboard copy
+  const copyToClipboard = (text) => {
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(() => alert("Copied!"));
+    else {
+      const textArea = document.createElement("textarea");
+      textArea.value = text;
+      textArea.style.position = "fixed";
+      textArea.style.left = "-9999px";
+      document.body.appendChild(textArea);
+      textArea.focus();
+      textArea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textArea);
+      alert("Copied!");
+    }
+  };
+
+  const copyReport = (m) =>
+    copyToClipboard(
+      MLM Weekly Report\n\nName: ${m.name}\nID: ${m.id}\nSponsor: ${m.sponsor || "-"}\nPlacement: ${m.placement}\nRecruits: ${m.recruits}\nPairs: ${m.pairs}\nDirect: ${m.direct} UGX\nMatch: ${m.match} UGX\nTotal Earnings: ${m.direct + m.match} UGX
+    );
+
+  const whatsappMsgFor = (m) =>
+    encodeURIComponent(
+      MLM Weekly Report\n\nName: ${m.name}\nID: ${m.id}\nSponsor: ${m.sponsor || "-"}\nPlacement: ${m.placement}\nRecruits: ${m.recruits}\nPairs: ${m.pairs}\nDirect: ${m.direct} UGX\nMatch: ${m.match} UGX\nTotal Earnings: ${m.direct + m.match} UGX
+    );
+
+  const copySummaryToClipboard = () => {
+    const totalDirect = members.reduce((s, m) => s + m.direct, 0);
+    const totalMatch = members.reduce((s, m) => s + m.match, 0);
+    const totalEarnings = totalDirect + totalMatch;
+    copyToClipboard(
+      MLM Summary\nTotal Members: ${members.length}\nTotal Direct: ${totalDirect} UGX\nTotal Match: ${totalMatch} UGX\nTotal Earnings: ${totalEarnings} UGX
+    );
+  };
+
+  // Tree node component
+  const TreeNode = ({ node }) => {
+    if (!node) return null;
+    const { selfTotal, networkTotal } = updateNetworkData(node);
+
+    let bgColor = "lightcoral"; // low
+    if (networkTotal >= 20000) bgColor = "lightgreen";
+    else if (networkTotal >= 10000) bgColor = "lightyellow";
+
+    return (
+      <div
+        style={{
+          marginLeft: "1rem",
+          borderLeft: "1px solid #ccc",
+          paddingLeft: "0.5rem",
+          backgroundColor: bgColor,
+          borderRadius: "4px",
+          padding: "0.25rem 0.5rem",
+        }}
+      >
+        <div>
+          {node.name} ({node.id}) - Self: {selfTotal} UGX | Network: {networkTotal} UGX
+        </div>
+        <div style={{ display: "flex", gap: "1rem" }}>
+          <TreeNode node={node.children.Left} />
+          <TreeNode node={node.children.Right} />
+        </div>
+      </div>
+    );
+  };
+
+  const totals = {
+    totalMembers: members.length,
+    totalDirect: members.reduce((s, m) => s + m.direct, 0),
+    totalMatch: members.reduce((s, m) => s + m.match, 0),
+    totalEarnings: members.reduce((s, m) => s + m.direct + m.match, 0),
+  };
+
+  return (
+    <div style={{ padding: "1rem", fontFamily: "sans-serif" }}>
+      <h1>MLM Binary Tracker</h1>
+      <p>Entry Fee: {ENTRY_FEE} UGX | Direct: {DIRECT_COMMISSION} UGX | Match: {MATCH_BONUS} UGX</p>
+
+      <h2>Dashboard</h2>
+      <ul>
+        <li>Total Members: {totals.totalMembers}</li>
+        <li>Total Direct: {totals.totalDirect} UGX</li>
+        <li>Total Match: {totals.totalMatch} UGX</li>
+        <li>Total Earnings: {totals.totalEarnings} UGX</li>
+      </ul>
+      <button onClick={copySummaryToClipboard}>Copy Summary Report</button>
+
+      <h2>Add Member</h2>
+      <form onSubmit={addMember}>
+        <input placeholder="ID" value={form.id} onChange={(e) => setForm({ ...form, id: e.target.value })} required />
+        <input placeholder="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+        <input placeholder="Sponsor" value={form.sponsor} onChange={(e) => setForm({ ...form, sponsor: e.target.value })} />
+        <select value={form.placement} onChange={(e) => setForm({ ...form, placement: e.target.value })}>
+          <option>Left</option>
+          <option>Right</option>
+        </select>
+        <button type="submit">Add</button>
+      </form>
+
+      <h2>Members</h2>
+      <table border="1" cellPadding="5">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Name</th>
+            <th>Sponsor</th>
+            <th>Placement</th>
+            <th>Recruits</th>
+            <th>Pairs</th>
+            <th>Direct</th>
+            <th>Match</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {members.map((m) => (
+            <tr key={m.id}>
+              <td>{m.id}</td>
+              <td>{m.name}</td>
+              <td>{m.sponsor || "-"}</td>
+              <td>{m.placement}</td>
+              <td>{m.recruits}</td>
+              <td>{m.pairs}</td>
+              <td>{m.direct}</td>
+              <td>{m.match}</td>
+              <td>
+                <button onClick={() => removeMember(m.id)}>Delete</button>
+                <a href={https://wa.me/?text=${whatsappMsgFor(m)}} target="_blank" rel="noreferrer">
+                  WhatsApp
+                </a>
+                <button onClick={() => copyReport(m)}>Copy Report</button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <h2>MLM Binary Tree</h2>
+      <div>
+        {buildTree(members).map((root) => (
+          <TreeNode key={root.id} node={root} />
+        ))}
+      </div>
+    </div>
+  );
+}
